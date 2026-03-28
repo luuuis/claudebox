@@ -588,16 +588,24 @@ LABEL claudebox.project=\"$project_folder_name\""
     # Replace placeholders in the project template
     local final_dockerfile="$base_dockerfile"
     
-    # Replace WHOLE lines that contain the placeholders (with optional spaces)
+    # Replace WHOLE lines that contain the placeholders (with optional spaces).
+    # Use ENVIRON instead of -v to avoid awk interpreting backslash escape sequences
+    # in the Dockerfile content (e.g. line-continuation backslashes in RUN commands).
+    # This is required for compatibility with both GNU awk and BSD awk.
     local final_dockerfile
-    final_dockerfile=$(awk -v pi="$profile_installations" -v lbs="$labels" '
-    # If the whole line is {{ PROFILE_INSTALLATIONS }}, print injected block and skip
-    /^[[:space:]]*\{\{[[:space:]]*PROFILE_INSTALLATIONS[[:space:]]*\}\}[[:space:]]*$/ { print pi; next }
-    # If the whole line is {{ LABELS }}, print labels block and skip
-    /^[[:space:]]*\{\{[[:space:]]*LABELS[[:space:]]*\}\}[[:space:]]*$/ { print lbs; next }
-    # Otherwise, print the line unchanged
-    { print }
-    ' <<<"$base_dockerfile") || error "Failed to apply Dockerfile substitutions"
+    final_dockerfile=$(
+        CLAUDEBOX_PROFILE_INSTALLATIONS="$profile_installations" \
+        CLAUDEBOX_LABELS="$labels" \
+        awk '
+        BEGIN { pi=ENVIRON["CLAUDEBOX_PROFILE_INSTALLATIONS"]; lbs=ENVIRON["CLAUDEBOX_LABELS"] }
+        # If the whole line is {{ PROFILE_INSTALLATIONS }}, print injected block and skip
+        /^[[:space:]]*\{\{[[:space:]]*PROFILE_INSTALLATIONS[[:space:]]*\}\}[[:space:]]*$/ { printf "%s\n", pi; next }
+        # If the whole line is {{ LABELS }}, print labels block and skip
+        /^[[:space:]]*\{\{[[:space:]]*LABELS[[:space:]]*\}\}[[:space:]]*$/ { printf "%s\n", lbs; next }
+        # Otherwise, print the line unchanged
+        { print }
+        ' <<<"$base_dockerfile"
+    ) || error "Failed to apply Dockerfile substitutions"
 
     # Guard: ensure no unreplaced placeholders remain
     if grep -q '{{PROFILE_INSTALLATIONS}}' <<<"$final_dockerfile" grep -q '{{LABELS}}' <<<"$final_dockerfile"; then
